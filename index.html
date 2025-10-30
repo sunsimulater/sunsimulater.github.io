@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Sun Motion Simulator — Dashboard</title>
+
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    :root{
+      --bg1:#041223; --bg2:#08182a; --card:rgba(255,255,255,0.03);
+      --accent1:#ffb86b; --muted:#9fb6d0;
+    }
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial;color:#eaf6ff;background:linear-gradient(180deg,var(--bg1),var(--bg2));}
+    .app{max-width:1200px;margin:18px auto;padding:16px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    h1{font-size:20px;margin:0}
+    .layout{display:grid;grid-template-columns:360px 1fr;gap:14px;margin-top:12px}
+    .card{background:var(--card);padding:12px;border-radius:12px;backdrop-filter:blur(6px)}
+    label{font-size:13px;color:var(--muted);display:block;margin-bottom:6px}
+    input,select,button{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    .controls{display:flex;gap:8px;margin-top:8px}
+    button.primary{background:linear-gradient(90deg,var(--accent1),#ff8a4b);border:none;color:#081026;cursor:pointer}
+    #skyPanel{height:460px;position:relative;overflow:hidden;border-radius:12px}
+    #skyCanvas{width:100%;height:100%;display:block}
+    #sunEl{position:absolute;display:flex;align-items:center;justify-content:center;border-radius:50%;pointer-events:none;
+      background:radial-gradient(circle at 35% 30%, #fff9d6 0%, #ffd76b 40%, #ff8a4b 80%);box-shadow:0 30px 120px rgba(255,170,90,0.22), inset 0 -6px 18px rgba(0,0,0,0.12);}
+    .sun-emoji{font-size:1.2em;filter:drop-shadow(0 6px 12px rgba(255,150,60,0.25));}
+    .stats{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+    .stat{background:rgba(255,255,255,0.02);padding:8px;border-radius:8px;min-width:140px}
+    .watch-row{display:flex;gap:8px;align-items:center}
+    .analog{width:140px;height:140px;border-radius:50%;background:linear-gradient(180deg,#ffffff,#e6e6e6);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 30px rgba(0,0,0,0.4)}
+    .clock-canvas{background:transparent;border-radius:50%}
+    #map{height:300px;border-radius:10px}
+    .small{width:auto}
+    footer{margin-top:12px;color:var(--muted);font-size:13px}
+    @media(max-width:980px){.layout{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>☀️ Sun Motion Simulator — Dashboard</h1>
+      <div class="watch-row">
+        <div class="card" id="localDigital" style="font-family:monospace;padding:8px 12px;">Local: --:--:--</div>
+        <div class="card" id="utcDigital" style="font-family:monospace;padding:8px 12px;">UTC: --:--:--</div>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- side control panel -->
+      <aside class="card">
+        <label>Location — Auto & Manual</label>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <input id="lat" placeholder="Latitude (e.g. 28.6139)" />
+          <input id="lon" placeholder="Longitude (e.g. 77.2090)" />
+        </div>
+        <div class="controls">
+          <button id="autoLocate">Use my location</button>
+          <button id="applyLoc" class="primary">Apply</button>
+        </div>
+
+        <label style="margin-top:10px">Date & Time (local)</label>
+        <input id="date" type="date" />
+        <input id="time" type="time" step="1" style="margin-top:6px" />
+
+        <div class="controls" style="margin-top:8px">
+          <button id="prevDay">◀ Prev day</button>
+          <button id="play">▶ Play</button>
+          <button id="nextDay">Next day ▶</button>
+        </div>
+
+        <label style="margin-top:10px">Animation speed</label>
+        <input id="speed" type="range" min="20" max="2000" value="200" />
+
+        <div class="stats">
+          <div class="stat" id="az">Azimuth: —</div>
+          <div class="stat" id="alt">Altitude: —</div>
+          <div class="stat" id="dist">Distance: — km</div>
+          <div class="stat" id="sunrise">Sunrise: —</div>
+          <div class="stat" id="sunset">Sunset: —</div>
+          <div class="stat" id="noon">Solar noon: —</div>
+        </div>
+
+        <div style="margin-top:10px">
+          <label>Analog Solar Watch (solar time)</label>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+            <div class="analog card"><canvas id="analogClock" width="140" height="140" class="clock-canvas"></canvas></div>
+            <div style="flex:1">
+              <div style="font-size:14px;color:var(--muted)">Solar time (approx)</div>
+              <div id="solarTime" style="font-family:monospace;font-size:18px;margin-top:6px">--:--:--</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- main content -->
+      <main>
+        <div class="card" id="skyPanel" style="position:relative;">
+          <canvas id="skyCanvas"></canvas>
+          <div id="sunEl"><div class="sun-emoji">☀️</div></div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 420px;gap:12px;margin-top:12px">
+          <div class="card">
+            <h3 style="margin:6px 0">Map — position & night overlay</h3>
+            <div id="map"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:6px 0">Controls & Info</h3>
+            <div style="font-size:13px;color:var(--muted)">Auto-locate or enter coords. Play animates time. Map shows an approximate night overlay and your marker.</div>
+            <div style="margin-top:8px" id="coordsInfo">Lat: —, Lon: —</div>
+            <div style="margin-top:10px" class="stat" id="extraInfo">Equation of Time: — min</div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <footer>Save this page as <code>sun-simulator.html</code> and open it in a modern browser. Uses Leaflet from CDN.</footer>
+  </div>
+
+  <script>
+  /* ---------------------------
+     Utilities: Julian & solar math
+     --------------------------- */
+  function toJulianDate(date){ return date.getTime()/86400000 + 2440587.5; }
+  function toJulianCentury(jd){ return (jd - 2451545.0) / 36525; }
+  function deg2rad(d){ return d * Math.PI/180; }
+  function rad2deg(r){ return r * 180/Math.PI; }
+
+  // Sun position (NOAA-style approximate)
+  function sunPositionUTC(date){
+    const jd = toJulianDate(date);
+    const T = toJulianCentury(jd);
+
+    const L0 = (280.46646 + T*(36000.76983 + T*0.0003032)) % 360; // geom mean long
+    const M = 357.52911 + T*(35999.05029 - 0.0001537*T); // mean anomaly
+    const e = 0.016708634 - T*(0.000042037 + 0.0000001267*T); // ecc
+    const C = (1.914602 - T*(0.004817 + 0.000014*T))*Math.sin(deg2rad(M))
+            + (0.019993 - 0.000101*T)*Math.sin(deg2rad(2*M))
+            + 0.000289*Math.sin(deg2rad(3*M));
+    const trueLong = L0 + C;
+    const omega = 125.04 - 1934.136 * T;
+    const lambda = trueLong - 0.00569 - 0.00478 * Math.sin(deg2rad(omega)); // apparent long
+    const eps0 = 23 + (26 + ((21.448 - T*(46.815 + T*(0.00059 - T*0.001813)))/60))/60;
+    const eps = eps0 + 0.00256 * Math.cos(deg2rad(omega));
+    const decl = rad2deg(Math.asin(Math.sin(deg2rad(eps)) * Math.sin(deg2rad(lambda))));
+    const y = Math.tan(deg2rad(eps/2)) ** 2;
+    const eqTime = 4 * rad2deg( y*Math.sin(2*deg2rad(L0)) - 2*e*Math.sin(deg2rad(M)) + 4*e*y*Math.sin(deg2rad(M))*Math.cos(2*deg2rad(L0)) - 0.5*y*y*Math.sin(4*deg2rad(L0)) - 1.25*e*e*Math.sin(2*deg2rad(M)) );
+    const R = (1.000001018*(1 - e*e)) / (1 + e*Math.cos(deg2rad(M + C))); // AU
+    return { declination: decl, equationOfTime: eqTime, apparentLong: lambda, distanceAU: R };
+  }
+
+  // compute azimuth & altitude for UTC date and geographic lat/lon
+  function sunAzAlt(dateUTC, lat, lon){
+    const pos = sunPositionUTC(dateUTC);
+    const jd = toJulianDate(dateUTC), T = toJulianCentury(jd);
+    const theta0 = (280.46061837 + 360.98564736629*(jd - 2451545) + T*T*(0.000387933 - T/38710000)) % 360; // GMST approx
+    const solarLong = pos.apparentLong;
+    const eps = 23.439291 - 0.0130042*T;
+    const alpha = rad2deg(Math.atan2(Math.cos(deg2rad(eps))*Math.sin(deg2rad(solarLong)), Math.cos(deg2rad(solarLong)))); // RA approx
+    const delta = pos.declination;
+    const LST = (theta0 + lon) % 360;
+    let H = LST - alpha; H = ((H + 540) % 360) - 180; // hour angle normalized
+    const h = rad2deg(Math.asin(Math.sin(deg2rad(lat))*Math.sin(deg2rad(delta)) + Math.cos(deg2rad(lat))*Math.cos(deg2rad(delta))*Math.cos(deg2rad(H))));
+    const az = rad2deg(Math.atan2(Math.sin(deg2rad(H)), Math.cos(deg2rad(H))*Math.sin(deg2rad(lat)) - Math.tan(deg2rad(delta))*Math.cos(deg2rad(lat))));
+    const azNorm = (az + 180) % 360;
+    return { azimuth: azNorm, altitude: h, distanceKM: pos.distanceAU*149597870.7, declination: delta, equationOfTime: pos.equationOfTime, sunLong: pos.apparentLong };
+  }
+
+  /* ---------------------------
+     DOM elements & initial state
+     --------------------------- */
+  const latInp = document.getElementById('lat');
+  const lonInp = document.getElementById('lon');
+  const dateInp = document.getElementById('date');
+  const timeInp = document.getElementById('time');
+  const speedInp = document.getElementById('speed');
+  const playBtn = document.getElementById('play');
+  const prevDayBtn = document.getElementById('prevDay');
+  const nextDayBtn = document.getElementById('nextDay');
+  const autoLocateBtn = document.getElementById('autoLocate');
+  const applyBtn = document.getElementById('applyLoc');
+  const azEl = document.getElementById('az'), altEl = document.getElementById('alt'), distEl = document.getElementById('dist');
+  const sunEl = document.getElementById('sunEl');
+  const localDigital = document.getElementById('localDigital'), utcDigital = document.getElementById('utcDigital');
+  const coordsInfo = document.getElementById('coordsInfo'), extraInfo = document.getElementById('extraInfo');
+  const solarTimeEl = document.getElementById('solarTime');
+  const analogCanvas = document.getElementById('analogClock'); const aCtx = analogCanvas.getContext('2d');
+
+  // sky canvas
+  const skyCanvas = document.getElementById('skyCanvas'); const sCtx = skyCanvas.getContext('2d');
+  function resizeSky(){ const rect = document.getElementById('skyPanel').getBoundingClientRect(); skyCanvas.width = rect.width * devicePixelRatio; skyCanvas.height = rect.height * devicePixelRatio; sCtx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); }
+  window.addEventListener('resize', ()=>{ resizeSky(); drawCurrent(); });
+
+  // Leaflet map
+  let map, userMarker, nightCircle;
+  function setupMap(){
+    map = L.map('map', {zoomControl:true, attributionControl:false}).setView([20,0],2);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+    userMarker = L.marker([0,0]).addTo(map);
+    nightCircle = L.circle([0,0], {radius:10000000, color:'#000', fillColor:'#000', fillOpacity:0.35, interactive:false}).addTo(map);
+  }
+  window.addEventListener('load', ()=>{ resizeSky(); setupMap(); initControls(); });
+
+  /* ---------------------------
+     Analog clock drawing
+     --------------------------- */
+  function drawAnalog(h,m,s){
+    const w = analogCanvas.width, hpx = analogCanvas.height; aCtx.clearRect(0,0,w,hpx);
+    const cx = w/2, cy = hpx/2, r = Math.min(cx,cy)-6;
+    // face
+    aCtx.beginPath(); aCtx.arc(cx,cy,r,0,Math.PI*2); aCtx.fillStyle='#fff'; aCtx.fill();
+    aCtx.lineWidth = 4; aCtx.strokeStyle = '#ddd'; aCtx.stroke();
+    // hour marks
+    aCtx.fillStyle = '#333';
+    for (let i=0;i<12;i++){ const ang=i*Math.PI/6; const x=cx+Math.cos(ang)*(r-10), y=cy+Math.sin(ang)*(r-10); aCtx.beginPath(); aCtx.arc(x,y,3,0,Math.PI*2); aCtx.fill(); }
+    // hands
+    const sh = (s/60)*2*Math.PI - Math.PI/2;
+    const mh = (m/60 + s/3600)*2*Math.PI - Math.PI/2;
+    const hh = ((h%12)/12 + m/720)*2*Math.PI - Math.PI/2;
+    // hour
+    aCtx.strokeStyle='#111'; aCtx.lineWidth=6; aCtx.lineCap='round'; aCtx.beginPath(); aCtx.moveTo(cx,cy); aCtx.lineTo(cx+Math.cos(hh)*(r*0.5), cy+Math.sin(hh)*(r*0.5)); aCtx.stroke();
+    // minute
+    aCtx.lineWidth=4; aCtx.beginPath(); aCtx.moveTo(cx,cy); aCtx.lineTo(cx+Math.cos(mh)*(r*0.7), cy+Math.sin(mh)*(r*0.7)); aCtx.stroke();
+    // second
+    aCtx.strokeStyle='red'; aCtx.lineWidth=2; aCtx.beginPath(); aCtx.moveTo(cx,cy); aCtx.lineTo(cx+Math.cos(sh)*(r*0.85), cy+Math.sin(sh)*(r*0.85)); aCtx.stroke();
+    // center
+    aCtx.fillStyle='#111'; aCtx.beginPath(); aCtx.arc(cx,cy,4,0,Math.PI*2); aCtx.fill();
+  }
+
+  /* ---------------------------
+     Helpers: string/date init
+     --------------------------- */
+  function pad(n){return n<10? '0'+n: ''+n;}
+  function initDateTimeInputs(){
+    const now = new Date();
+    dateInp.value = now.toISOString().slice(0,10);
+    timeInp.value = now.toTimeString().slice(0,8);
+  }
+  initDateTimeInputs();
+
+  /* ---------------------------
+     Solar time compute
+     --------------------------- */
+  // solar time = UTC + lon/15 + eqTime/60 (approx)
+  function computeSolarTime(localDate, lon){
+    const utc = new Date(localDate.getTime() - localDate.getTimezoneOffset()*60000);
+    const pos = sunPositionUTC(utc);
+    const offsetHours = lon/15 + pos.equationOfTime/60;
+    const solar = new Date(utc.getTime() + offsetHours*3600000);
+    return {solarDate: solar, eqTime: pos.equationOfTime};
+  }
+
+  /* ---------------------------
+     Sunrise/Sunset (sample iteration)
+     --------------------------- */
+  function computeSunriseSunset(dateLocal, lat, lon){
+    const year=dateLocal.getFullYear(), month=dateLocal.getMonth(), day=dateLocal.getDate();
+    const tzOffset = dateLocal.getTimezoneOffset();
+    const samples = [];
+    for (let m=0;m<1440;m+=6){
+      const d = new Date(Date.UTC(year,month,day,0,0,0));
+      d.setUTCMinutes(d.getUTCMinutes() + m - tzOffset);
+      const s = sunAzAlt(d, lat, lon);
+      samples.push({m,alt:s.altitude,date:d});
+    }
+    let rise=null, set=null;
+    for (let i=1;i<samples.length;i++){
+      if (samples[i-1].alt < 0 && samples[i].alt >= 0){
+        const frac = (0 - samples[i-1].alt) / (samples[i].alt - samples[i-1].alt);
+        const minutes = samples[i-1].m + frac*6;
+        const d = new Date(Date.UTC(year,month,day,0,0,0)); d.setUTCMinutes(d.getUTCMinutes() + minutes - tzOffset); rise = d;
+      }
+      if (samples[i-1].alt >= 0 && samples[i].alt < 0){
+        const frac = (samples[i-1].alt - 0) / (samples[i-1].alt - samples[i].alt);
+        const minutes = samples[i-1].m + frac*6;
+        const d = new Date(Date.UTC(year,month,day,0,0,0)); d.setUTCMinutes(d.getUTCMinutes() + minutes - tzOffset); set = d;
+      }
+    }
+    const midday = new Date(Date.UTC(year,month,day,12,0,0));
+    const eq = sunPositionUTC(midday).equationOfTime;
+    const solarNoonUTC = new Date(Date.UTC(year,month,day,12,0,0));
+    solarNoonUTC.setUTCMinutes(solarNoonUTC.getUTCMinutes() - (lon*4) - eq);
+    return {sunrise: rise, sunset: set, solarNoon: solarNoonUTC};
+  }
+
+  /* ---------------------------
+     Draw sky (grad & stars)
+     --------------------------- */
+  function drawSky(altitude){
+    const w = skyCanvas.width/devicePixelRatio, h = skyCanvas.height/devicePixelRatio;
+    const t = Math.max(0, Math.min(1, (altitude + 10) / 60));
+    const grd = sCtx.createLinearGradient(0,0,0,h);
+    grd.addColorStop(0, `rgba(${10 + t*20}, ${30 + t*80}, ${40 + t*140}, 1)`);
+    grd.addColorStop(1, '#021026');
+    sCtx.fillStyle = grd; sCtx.fillRect(0,0,w,h);
+
+    if (altitude < -6){
+      // simple star field
+      sCtx.save();
+      sCtx.globalAlpha = Math.max(0.35, Math.min(1, (-altitude)/60));
+      for (let i=0;i<100;i++){
+        sCtx.fillStyle = `rgba(255,255,255,${Math.random()*0.9})`;
+        sCtx.fillRect(Math.random()*w, Math.random()*h*0.6, Math.random()*2+0.5, Math.random()*2+0.5);
+      }
+      sCtx.restore();
+    }
+  }
+
+  /* ---------------------------
+     Put sun element on sky
+     --------------------------- */
+  function placeSunElement(az, alt){
+    const skyRect = document.getElementById('skyPanel').getBoundingClientRect();
+    const cx = skyRect.width/2;
+    const x = cx + (az - 180)/180 * (skyRect.width/2);
+    const y = skyRect.height * (0.82 - (alt + 20)/100);
+    sunEl.style.left = Math.max(8, Math.min(skyRect.width-8, x)) + 'px';
+    sunEl.style.top = Math.max(8, Math.min(skyRect.height-8, y)) + 'px';
+    // dynamic scale: larger near zenith
+    const base = 120;
+    const scale = Math.max(64, base + alt*0.9); // alt in degrees
+    sunEl.style.width = scale + 'px'; sunEl.style.height = scale + 'px';
+    sunEl.style.fontSize = Math.max(22, 44 + alt*0.18) + 'px';
+  }
+
+  /* ---------------------------
+     Map night overlay (approx)
+     --------------------------- */
+  function updateMapNightOverlay(utcDate){
+    // approximate subsolar point:
+    const pos = sunPositionUTC(utcDate);
+    // declination => subsolar latitude
+    const subLat = pos.declination;
+    // approximate subsolar longitude: derive from apparent sun longitude and GMST
+    const jd = toJulianDate(utcDate), T = toJulianCentury(jd);
+    const theta0 = (280.46061837 + 360.98564736629*(jd - 2451545) + T*T*(0.000387933 - T/38710000)) % 360;
+    let subLon = (pos.apparentLong - theta0 + 180) % 360 - 180; // rough
+    // antipode (night center)
+    const nightLat = -subLat, nightLon = (subLon + 180) % 360 - 180;
+    nightCircle.setLatLng([nightLat, nightLon]);
+    nightCircle.setRadius(10000000); // large coverage
+  }
+
+  /* ---------------------------
+     Main update / redraw
+     --------------------------- */
+  let playing = false, playTimer = null;
+
+  function getCoords(){
+    return {
+      lat: parseFloat(latInp.value) || 0,
+      lon: parseFloat(lonInp.value) || 0
+    };
+  }
+
+  function parseLocalInputsToDate(){
+    const dp = dateInp.value ? dateInp.value.split('-').map(Number) : null;
+    const tp = timeInp.value ? timeInp.value.split(':').map(Number) : [12,0,0];
+    if (!dp) return new Date();
+    return new Date(dp[0], dp[1]-1, dp[2], tp[0]||0, tp[1]||0, tp[2]||0);
+  }
+
+  function drawCurrent(animate=false){
+    const coords = getCoords();
+    const localDate = parseLocalInputsToDate();
+    const utcDate = new Date(localDate.getTime() - localDate.getTimezoneOffset()*60000);
+
+    // sun geometry
+    const sun = sunAzAlt(utcDate, coords.lat, coords.lon);
+    azEl.textContent = 'Azimuth: ' + sun.azimuth.toFixed(1) + '°';
+    altEl.textContent = 'Altitude: ' + sun.altitude.toFixed(1) + '°';
+    distEl.textContent = 'Distance: ' + (sun.distanceKM/1000).toFixed(0) + 'k km';
+
+    // place and draw
+    placeSunElement(sun.azimuth, sun.altitude);
+    drawSky(sun.altitude);
+
+    // sunrise/sunset/noon
+    const ss = computeSunriseSunset(localDate, coords.lat, coords.lon);
+    document.getElementById('sunrise').textContent = 'Sunrise: ' + (ss.sunrise ? ss.sunrise.toLocaleTimeString() : '—');
+    document.getElementById('sunset').textContent  = 'Sunset: '  + (ss.sunset ? ss.sunset.toLocaleTimeString() : '—');
+    document.getElementById('noon').textContent    = 'Solar noon: ' + (ss.solarNoon ? ss.solarNoon.toLocaleTimeString() : '—');
+
+    // clocks & analog
+    const nowReal = new Date();
+    localDigital.textContent = 'Local: ' + nowReal.toLocaleTimeString();
+    utcDigital.textContent = 'UTC: ' + new Date(nowReal.getTime() + nowReal.getTimezoneOffset()*60000).toLocaleTimeString();
+
+    // solar time & analog display
+    const solar = computeSolarTime(localDate, coords.lon);
+    solarTimeEl.textContent = solar.solarDate.toTimeString().slice(0,8);
+    const d = solar.solarDate; drawAnalog(d.getHours(), d.getMinutes(), d.getSeconds());
+
+    // coords & equation of time
+    coordsInfo.textContent = 'Lat: ' + coords.lat.toFixed(4) + ', Lon: ' + coords.lon.toFixed(4);
+    extraInfo.textContent = 'Equation of Time: ' + sunPositionUTC(utcDate).equationOfTime.toFixed(2) + ' min';
+
+    // map updates
+    if (userMarker){
+      userMarker.setLatLng([coords.lat, coords.lon]);
+      map.panTo([coords.lat, coords.lon], {animate:false});
+    }
+    updateMapNightOverlay(utcDate);
+  }
+
+  /* ---------------------------
+     Controls: animation & events
+     --------------------------- */
+  function startPlay(){
+    if (playing) return;
+    playing = true; playBtn.textContent = '⏸ Pause';
+    playTimer = setInterval(()=>{
+      const stepMinutes = Math.max(1, Math.round(200 / Number(speedInp.value))); // heuristic
+      const d = new Date(dateInp.value + 'T' + timeInp.value);
+      d.setMinutes(d.getMinutes() + stepMinutes);
+      dateInp.value = d.toISOString().slice(0,10);
+      timeInp.value = d.toTimeString().slice(0,8);
+      drawCurrent(true);
+    }, 80);
+  }
+  function stopPlay(){
+    playing = false; playBtn.textContent = '▶ Play';
+    if (playTimer){ clearInterval(playTimer); playTimer = null; }
+  }
+
+  function initControls(){
+    // set defaults
+    latInp.value = '28.6139'; lonInp.value = '77.2090';
+    initDateTimeInputs();
+    resizeSky();
+    drawCurrent();
+
+    applyBtn.addEventListener('click', ()=>drawCurrent());
+    autoLocateBtn.addEventListener('click', ()=>{
+      if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p=>{
+        latInp.value = p.coords.latitude.toFixed(6);
+        lonInp.value = p.coords.longitude.toFixed(6);
+        map.setView([p.coords.latitude,p.coords.longitude],5);
+        drawCurrent();
+      }, err=>{ alert('Unable to get location'); });
+      else alert('Geolocation not supported');
+    });
+
+    prevDayBtn.addEventListener('click', ()=>{
+      const d = new Date(dateInp.value); d.setDate(d.getDate()-1); dateInp.value = d.toISOString().slice(0,10); drawCurrent();
+    });
+    nextDayBtn.addEventListener('click', ()=>{
+      const d = new Date(dateInp.value); d.setDate(d.getDate()+1); dateInp.value = d.toISOString().slice(0,10); drawCurrent();
+    });
+
+    playBtn.addEventListener('click', ()=>{ if (!playing) startPlay(); else stopPlay(); });
+
+    // live clock updater (digital)
+    setInterval(()=>{ const now = new Date(); localDigital.textContent = 'Local: ' + now.toLocaleTimeString(); utcDigital.textContent = 'UTC: ' + new Date(now.getTime() + now.getTimezoneOffset()*60000).toLocaleTimeString(); }, 1000);
+
+    // update map/sky when inputs change
+    [latInp,lonInp,dateInp,timeInp].forEach(el=>el.addEventListener('change', drawCurrent));
+  }
+
+  // initial ready
+  window.addEventListener('load', ()=>{ resizeSky(); drawCurrent(); });
+  </script>
+</body>
+</html>
